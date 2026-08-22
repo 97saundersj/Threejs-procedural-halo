@@ -106,13 +106,26 @@ void main() {
     return (t1 >= 0.0);
   }
 
+  bool _IsInPlanetShadow(vec3 origin, vec3 sunDir, float planetRadius) {
+    float t0, t1;
+    if (!_RayIntersectsSphere(origin, sunDir, planetPosition, planetRadius, t0, t1)) {
+      return false;
+    }
+    return t1 > 0.0;
+  }
 
   vec3 _SampleLightRay(
       vec3 origin, vec3 sunDir, float planetScale, float planetRadius, float totalRadius,
       float rayleighScale, float mieScale, float absorptionHeightMax, float absorptionFalloff) {
 
+    if (_IsInPlanetShadow(origin, sunDir, planetRadius)) {
+      return vec3(1e6);
+    }
+
     float t0, t1;
-    _RayIntersectsSphere(origin, sunDir, planetPosition, totalRadius, t0, t1);
+    if (!_RayIntersectsSphere(origin, sunDir, planetPosition, totalRadius, t0, t1)) {
+      return vec3(1e6);
+    }
 
     float actualLightStepSize = (t1 - t0) / float(LIGHT_STEP_COUNT);
     float virtualLightStepSize = actualLightStepSize * planetScale;
@@ -123,8 +136,12 @@ void main() {
     for (int j = 0; j < LIGHT_STEP_COUNT; j++) {
       vec3 currentLightSamplePosition = origin + sunDir * (lightStepPosition + actualLightStepSize * 0.5);
 
-      // Calculate the optical depths and accumulate
       float currentHeight = length(currentLightSamplePosition) - planetRadius;
+      if (currentHeight < 0.0) {
+        return vec3(1e6);
+      }
+      currentHeight = max(0.0, currentHeight);
+
       float currentOpticalDepthRayleigh = exp(-currentHeight / rayleighScale) * virtualLightStepSize;
       float currentOpticalDepthMie = exp(-currentHeight / mieScale) * virtualLightStepSize;
       float currentOpticalDepthOzone = (1.0 / cosh((absorptionHeightMax - currentHeight) / absorptionFalloff));
@@ -221,20 +238,25 @@ void main() {
 
       opticalDepth += vec3(currentOpticalDepthRayleigh, currentOpticalDepthMie, currentOpticalDepthOzone);
 
-      // Sample light ray and accumulate optical depth.
-      vec3 opticalDepthLight = _SampleLightRay(
-          currentPrimarySamplePosition, sunDir,
-          planetScale, planetRadius, totalRadius,
-          rayleighScale, mieScale, absorptionHeightMax, absorptionFalloff);
+      bool inShadow = _IsInPlanetShadow(
+          currentPrimarySamplePosition, sunDir, planetRadius);
 
-      vec3 r = (
-          betaRayleigh * (opticalDepth.x + opticalDepthLight.x) +
-          betaMie * (opticalDepth.y + opticalDepthLight.y) + 
-          betaAbsorption * (opticalDepth.z + opticalDepthLight.z));
-      vec3 attn = exp(-r);
+      if (!inShadow) {
+        // Sample light ray and accumulate optical depth.
+        vec3 opticalDepthLight = _SampleLightRay(
+            currentPrimarySamplePosition, sunDir,
+            planetScale, planetRadius, totalRadius,
+            rayleighScale, mieScale, absorptionHeightMax, absorptionFalloff);
 
-      accumulatedRayleigh += currentOpticalDepthRayleigh * attn;
-      accumulatedMie += currentOpticalDepthMie * attn;
+        vec3 r = (
+            betaRayleigh * (opticalDepth.x + opticalDepthLight.x) +
+            betaMie * (opticalDepth.y + opticalDepthLight.y) + 
+            betaAbsorption * (opticalDepth.z + opticalDepthLight.z));
+        vec3 attn = exp(-r);
+
+        accumulatedRayleigh += currentOpticalDepthRayleigh * attn;
+        accumulatedMie += currentOpticalDepthMie * attn;
+      }
 
       primaryStepPosition += actualPrimaryStepSize;
     }
@@ -409,6 +431,8 @@ void main() {
 
     vec3 diffuse = texture(tDiffuse, vUv).xyz;
     vec3 lightDir = normalize(sunDirection);
+    float camSunDot = dot(normalize(cameraPosition - planetPosition), lightDir);
+    float dayFactor = saturate(camSunDot * 2.0 + 0.15);
 
     // diffuse = _ApplyFog(diffuse, dist, height, posWS, cameraPosition, cameraDirection, lightDir);
 
@@ -418,6 +442,8 @@ void main() {
         posWS, cameraDirection, cameraPosition,
         lightDir, scatteringColour, scatteringOpacity
     );
+
+    scatteringColour *= dayFactor;
 
     // diffuse = pow(diffuse, vec3(1.0 / 2.0));
     diffuse = diffuse * scatteringOpacity + scatteringColour;
