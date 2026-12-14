@@ -72,6 +72,7 @@ uniform mat4 modelViewMatrix;
 uniform float logDepthBufFC;
 uniform vec3 sunDirection;
 uniform float ambientLightIntensity;
+uniform vec3 skyIrradiance;
 uniform sampler2D shadowMap;
 uniform vec2 shadowMapSize;
 uniform float shadowBias;
@@ -148,9 +149,9 @@ vec4 _ComputeLighting(vec3 worldSpaceNormal, vec3 sunDir, vec3 viewDirection) {
   lighting += _CalculateLighting(
       sunDir, vec3(1.0, 1.0, 1.0), worldSpaceNormal, viewDirection);
   
-  // Minimal ambient for starlight on dark side
+  // Starlight floor; sky irradiance is applied in the main pass.
   lighting += vec4(ambientLightIntensity, ambientLightIntensity, ambientLightIntensity, 0.0);
-  
+
   return lighting;
 }
 
@@ -437,8 +438,10 @@ void main() {
     shadowVis = _ShadowVisibility(vShadowCoord);
   }
   float shadowFactor = mix(1.0, shadowVis, saturate(shadowStrength));
-  vec3 ambientLight = vec3(ambientLightIntensity, ambientLightIntensity, ambientLightIntensity);
-  vec3 directLight = max(lighting.xyz - ambientLight, vec3(0.0));
+  vec3 ambientLight = vec3(ambientLightIntensity) + skyIrradiance;
+  // Keep skylight on the day side; fade toward starlight on the night side.
+  ambientLight *= mix(0.15, 1.0, planetLighting);
+  vec3 directLight = max(lighting.xyz - (vec3(ambientLightIntensity) + skyIrradiance), vec3(0.0));
   directLight *= shadowFactor;
   vec3 combinedLighting = ambientLight + directLight;
   vec3 finalColour = mix(vec3(1.0, 1.0, 1.0), vColor.xyz, 0.25) * diffuse;

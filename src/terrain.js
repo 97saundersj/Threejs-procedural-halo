@@ -74,7 +74,12 @@ export const terrain = (function () {
             value: new THREE.Vector3(1, 1, -1).normalize(),
           },
           ambientLightIntensity: {
-            value: terrain_constants.AMBIENT_LIGHT_INTENSITY,
+            value:
+              params.ambientLightIntensity ??
+              terrain_constants.AMBIENT_LIGHT_INTENSITY,
+          },
+          skyIrradiance: {
+            value: new THREE.Vector3(0, 0, 0),
           },
           shadowMap: {
             value: null,
@@ -447,9 +452,26 @@ export const terrain = (function () {
       }
 
       if (this._params.scattering) {
+        const atmosphereScale =
+          this._params.atmosphereRadiusScale ??
+          terrain_constants.ATMOSPHERE_RADIUS_SCALE;
         this._params.scattering.uniforms.planetRadius.value = this._radius;
         this._params.scattering.uniforms.atmosphereRadius.value =
-          this._radius * 1.015;
+          this._radius * atmosphereScale;
+      }
+
+      // Sky irradiance for daytime ground lighting (from atmosphere LUT pass).
+      const graphics = this._params.game && this._params.game.graphics_;
+      if (
+        graphics &&
+        graphics.SkyIrradiance &&
+        this._material &&
+        this._material.uniforms.skyIrradiance
+      ) {
+        this._material.uniforms.skyIrradiance.value.copy(graphics.SkyIrradiance);
+        if (this._ocean && this._ocean.SetSkyIrradiance) {
+          this._ocean.SetSkyIrradiance(graphics.SkyIrradiance);
+        }
       }
 
       // Update ocean if it exists

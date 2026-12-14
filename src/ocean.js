@@ -76,6 +76,9 @@ export const ocean = (function () {
           ambientLightIntensity: {
             value: terrain_constants.AMBIENT_LIGHT_INTENSITY,
           },
+          skyIrradiance: {
+            value: new THREE.Vector3(0, 0, 0),
+          },
           planetPosition: {
             value: new THREE.Vector3(0, 0, 0),
           },
@@ -84,8 +87,11 @@ export const ocean = (function () {
         fragmentShader: ocean_shader.PS,
         side: THREE.FrontSide,
         transparent: true,
-        depthWrite: false, // Disable depth writing for transparent objects
-        depthTest: true, // Enable depth testing to properly occlude behind terrain
+        // Write depth so the atmosphere pass stops at the sea surface.
+        // With depthWrite false, post-process marches to the seafloor and the
+        // water reads as opaque haze under a thick atmosphere march.
+        depthWrite: true,
+        depthTest: true,
         glslVersion: THREE.GLSL3,
       });
 
@@ -571,6 +577,12 @@ export const ocean = (function () {
     UpdateSunDirection(sunDirection) {
       if (this._material && this._material.uniforms.sunDirection) {
         this._material.uniforms.sunDirection.value.copy(sunDirection);
+      }
+    }
+
+    SetSkyIrradiance(skyIrradiance) {
+      if (this._material && this._material.uniforms.skyIrradiance) {
+        this._material.uniforms.skyIrradiance.value.copy(skyIrradiance);
       }
     }
 

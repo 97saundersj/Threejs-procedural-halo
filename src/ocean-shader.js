@@ -75,6 +75,7 @@ uniform vec2 layer2Speed;
 uniform float normalIntensity;
 uniform vec3 sunDirection;
 uniform float ambientLightIntensity;
+uniform vec3 skyIrradiance;
 uniform vec3 planetPosition;
 
 in vec2 vUV;
@@ -163,15 +164,16 @@ void main() {
   float depthFactor = saturate(length(trueWorldPos) / 400000.0);
   vec3 waterColor = mix(deepWaterColor, shallowWaterColor, depthFactor * 0.3);
   
-  // Lighting
+  // Lighting (direct sun + sky irradiance)
   float NdotL = max(dot(perturbedNormal, sunDir), 0.0);
-  vec3 diffuse = waterColor * (ambientLightIntensity + (1.0 - ambientLightIntensity) * NdotL);
-  
+  vec3 ambient = vec3(ambientLightIntensity) + skyIrradiance;
+  vec3 diffuse = waterColor * (ambient + NdotL);
+
   // Add specular highlight
   vec3 finalColor = diffuse + vec3(1.0) * specular * 0.5;
-  
+
   // Apply fresnel for more realistic water
-  vec3 skyColor = vec3(0.5, 0.7, 1.0);
+  vec3 skyColor = vec3(0.5, 0.7, 1.0) + skyIrradiance;
   finalColor = mix(finalColor, skyColor * 0.8, fresnel * 0.3);
   
   // Add wave foam at peaks
@@ -184,11 +186,12 @@ void main() {
   // Use trueWorldPos (not vWorldPos) since mesh position is camera-relative
   vec3 planetNormal = normalize(trueWorldPos - planetPosition);
   float planetLighting = saturate(dot(planetNormal, sunDir));
-  finalColor *= ambientLightIntensity + (1.0 - ambientLightIntensity) * planetLighting;
+  float nightFloor = ambientLightIntensity + length(skyIrradiance) * 0.15;
+  finalColor *= nightFloor + (1.0 - nightFloor) * planetLighting;
   
-  // Ocean visibility - keep it simple and visible
-  float alpha = 0.8;
-  
+  // See-through water; fresnel makes glancing angles more opaque.
+  float alpha = mix(0.45, 0.85, fresnel);
+
   out_FragColor = vec4(finalColor, alpha);
   gl_FragDepth = log2(vFragDepth) * logDepthBufFC * 0.5;
 }

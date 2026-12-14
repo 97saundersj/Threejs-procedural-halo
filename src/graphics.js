@@ -4,11 +4,12 @@ import WebGL from "https://cdn.jsdelivr.net/npm/three@0.181.0/examples/jsm/capab
 
 import { RenderPass } from "https://cdn.jsdelivr.net/npm/three@0.181.0/examples/jsm/postprocessing/RenderPass.js";
 import { ShaderPass } from "https://cdn.jsdelivr.net/npm/three@0.181.0/examples/jsm/postprocessing/ShaderPass.js";
-import { CopyShader } from "https://cdn.jsdelivr.net/npm/three@0.181.0/examples/jsm/shaders/CopyShader.js";
 import { FXAAShader } from "https://cdn.jsdelivr.net/npm/three@0.181.0/examples/jsm/shaders/FXAAShader.js";
 import { EffectComposer } from "https://cdn.jsdelivr.net/npm/three@0.181.0/examples/jsm/postprocessing/EffectComposer.js";
 
-import { scattering_shader } from "./scattering-shader.js";
+import { atmosphere_shader } from "./atmosphere-shader.js";
+import { AtmosphereLUTs } from "./atmosphere-luts.js";
+import { terrain_constants } from "./terrain-constants.js";
 
 export const graphics = (function () {
   function _GetImageData(image) {
@@ -41,7 +42,6 @@ export const graphics = (function () {
         return false;
       }
 
-      // Initialize resolution scale before using it
       this._resolutionScale = 1.0;
       this._shadowFocus = new THREE.Vector3(0, 0, 0);
       this._currentSunDirection = new THREE.Vector3(1, 1, -1).normalize();
@@ -53,7 +53,6 @@ export const graphics = (function () {
         canvas: canvas,
         context: context,
         antialias: false,
-        // Enable logarithmic depth buffer so built-in materials work at planetary scale
         logarithmicDepthBuffer: true,
       });
       this._threejs.outputColorSpace = THREE.LinearSRGBColorSpace;
@@ -67,7 +66,6 @@ export const graphics = (function () {
       target.appendChild(this._threejs.domElement);
 
       this._stats = new Stats();
-      // target.appendChild(this._stats.dom);
 
       window.addEventListener(
         "resize",
@@ -89,14 +87,10 @@ export const graphics = (function () {
 
       const renderPass = new RenderPass(this._scene, this._camera);
       const fxaaPass = new ShaderPass(FXAAShader);
-      // const depthPass = new ShaderPass(scattering_shader.Shader);
-
-      // this._depthPass = depthPass;
 
       this._composer = new EffectComposer(this._threejs);
       this._composer.addPass(renderPass);
       this._composer.addPass(fxaaPass);
-      //this._composer.addPass(depthPass);
 
       const params = {
         minFilter: THREE.NearestFilter,
@@ -106,7 +100,6 @@ export const graphics = (function () {
         generateMipmaps: false,
       };
 
-      // Initialize render target with resolution scale
       const targetWidth = Math.floor(window.innerWidth * this._resolutionScale);
       const targetHeight = Math.floor(
         window.innerHeight * this._resolutionScale
@@ -128,9 +121,12 @@ export const graphics = (function () {
       const logDepthBufFC = 2.0 / (Math.log(this._camera.far + 1.0) / Math.LN2);
 
       this._postCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+      this._atmosphereLuts = new AtmosphereLUTs();
+      this._skyIrradiance = new THREE.Vector3(0, 0, 0);
+      this._planetPosition = new THREE.Vector3(0, 0, 0);
       this._depthPass = new THREE.ShaderMaterial({
-        vertexShader: scattering_shader.VS,
-        fragmentShader: scattering_shader.PS,
+        vertexShader: atmosphere_shader.VS,
+        fragmentShader: atmosphere_shader.PS,
         glslVersion: THREE.GLSL3,
         uniforms: {
           cameraNear: { value: this.Camera.near },
@@ -146,6 +142,13 @@ export const graphics = (function () {
           atmosphereRadius: { value: null },
           logDepthBufFC: { value: logDepthBufFC },
           sunDirection: { value: new THREE.Vector3(1, 1, -1).normalize() },
+          tTransmittance: {
+            value: this._atmosphereLuts.transmittance.texture,
+          },
+          tMultiScat: { value: this._atmosphereLuts.multiScat.texture },
+          tSkyView: { value: this._atmosphereLuts.skyView.texture },
+          skyViewHeight: { value: 400.1 },
+          useAtmosphereLuts: { value: 1.0 },
         },
       });
       var postPlane = new THREE.PlaneGeometry(2, 2);
@@ -160,10 +163,12 @@ export const graphics = (function () {
       return true;
     }
 
+    get SkyIrradiance() {
+      return this._skyIrradiance;
+    }
+
     _CreateLights() {
-      // Single sun directional light for realistic planetary lighting
-      // Position will be set to match sun direction in UpdateLights
-      this._sunLight = new THREE.DirectionalLight(0xffffff, 1.0);
+      this._sunLight = new THREE.DirectionalLight(0xffffff, 2.4);
       this._sunLight.position.set(100, 100, -100);
       this._sunLight.target.position.copy(this._shadowFocus);
       this._sunLight.castShadow = true;
@@ -181,18 +186,12 @@ export const graphics = (function () {
 
       this._scene.add(this._sunLight);
 
-      // Minimal ambient light for starlight on dark side
-      /*
-      const ambientLight = new THREE.AmbientLight(0xffffff, 0.08);
-      this._scene.add(ambientLight);
-      */
+      this._skyAmbient = new THREE.HemisphereLight(0xb7d7ff, 0x3b2a1a, 0.45);
+      this._scene.add(this._skyAmbient);
     }
 
     UpdateLights(sunDirection) {
-      // Update sun light position to match sun direction
-      // Directional light rays travel FROM position TO target
-      // So position should be in the direction the sun is located (opposite of light ray direction)
-      const lightDistance = 1000000; // Far enough for parallel rays
+      const lightDistance = 1000000;
       this._sunLight.position
         .copy(sunDirection)
         .multiplyScalar(lightDistance)
@@ -205,10 +204,8 @@ export const graphics = (function () {
     _OnWindowResize() {
       this._camera.aspect = window.innerWidth / window.innerHeight;
       this._camera.updateProjectionMatrix();
-      // Renderer size stays at full window size for display
       this._threejs.setSize(window.innerWidth, window.innerHeight);
       this._composer.setSize(window.innerWidth, window.innerHeight);
-      // Render target size is scaled by resolution scale
       const targetWidth = Math.floor(window.innerWidth * this._resolutionScale);
       const targetHeight = Math.floor(
         window.innerHeight * this._resolutionScale
@@ -234,14 +231,66 @@ export const graphics = (function () {
       }
     }
 
+    _UpdateAtmosphereLutsAndSkyLight() {
+      if (!this._atmosphereLuts) {
+        return;
+      }
+
+      const planetRadius = this._depthPass.uniforms.planetRadius.value;
+      if (planetRadius == null || !(planetRadius > 0)) {
+        return;
+      }
+
+      const atmosphereRadius =
+        this._depthPass.uniforms.atmosphereRadius.value ??
+        planetRadius * terrain_constants.ATMOSPHERE_RADIUS_SCALE;
+
+      this._atmosphereLuts.update(this._threejs, {
+        planetRadius,
+        atmosphereRadius,
+        sunDirection: this._currentSunDirection,
+        cameraPosition: this._camera.position,
+        planetPosition: this._planetPosition,
+      });
+
+      this._depthPass.uniforms.tTransmittance.value =
+        this._atmosphereLuts.transmittance.texture;
+      this._depthPass.uniforms.tMultiScat.value =
+        this._atmosphereLuts.multiScat.texture;
+      this._depthPass.uniforms.tSkyView.value =
+        this._atmosphereLuts.skyView.texture;
+
+      const eyeKm =
+        this._camera.position.distanceTo(this._planetPosition) * 0.001;
+      const bottomKm = planetRadius * 0.001;
+      const topKm = atmosphereRadius * 0.001;
+      this._depthPass.uniforms.skyViewHeight.value = THREE.MathUtils.clamp(
+        eyeKm,
+        bottomKm + 0.002,
+        topKm - 0.002
+      );
+
+      this._skyIrradiance.copy(this._atmosphereLuts.skyIrradiance);
+      if (this._skyAmbient) {
+        const sky = this._skyIrradiance;
+        this._skyAmbient.color.setRGB(sky.x, sky.y, sky.z);
+        this._skyAmbient.groundColor.setRGB(
+          sky.x * 0.35,
+          sky.y * 0.25,
+          sky.z * 0.15
+        );
+        this._skyAmbient.intensity = 1.0;
+      }
+    }
+
     Render(timeInSeconds) {
       if (this._atmosphereEnabled) {
-        // Render to render target for post-processing
+        this._UpdateAtmosphereLutsAndSkyLight();
+
         this._threejs.setRenderTarget(this._target);
 
         this._threejs.clear();
         this._threejs.render(this._scene, this._camera);
-        //this._composer.render();
 
         this._threejs.setRenderTarget(null);
 
@@ -257,18 +306,11 @@ export const graphics = (function () {
         this._depthPass.uniforms.cameraFar.value = this._camera.far;
         this._depthPass.uniforms.cameraPosition.value = this._camera.position;
         this._depthPass.uniforms.cameraForward.value = forward;
-        this._depthPass.uniforms.planetPosition.value = new THREE.Vector3(
-          0,
-          0,
-          0
-        );
-        // Sun direction will be updated externally via UpdateSunDirection
+        this._depthPass.uniforms.planetPosition.value = this._planetPosition;
         this._depthPass.uniformsNeedUpdate = true;
 
-        // Render atmosphere (post-processing pass)
         this._threejs.render(this._postScene, this._postCamera);
       } else {
-        // Render directly to screen when atmosphere is disabled
         this._threejs.setRenderTarget(null);
         this._threejs.clear();
         this._threejs.render(this._scene, this._camera);
@@ -283,7 +325,6 @@ export const graphics = (function () {
 
     SetResolutionScale(scale) {
       this._resolutionScale = scale;
-      // Update render target size with new scale
       const targetWidth = Math.floor(window.innerWidth * this._resolutionScale);
       const targetHeight = Math.floor(
         window.innerHeight * this._resolutionScale

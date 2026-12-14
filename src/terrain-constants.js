@@ -2,6 +2,8 @@ export const terrain_constants = {
   QT_MIN_CELL_SIZE: 25,
   QT_MIN_CELL_RESOLUTION: 48,
   PLANET_RADIUS: 400000.0,
+  // Atmosphere shell as a fraction of planet radius (~8%).
+  ATMOSPHERE_RADIUS_SCALE: 1.08,
   RING_MAJOR_RADIUS: 400000.0,
   RING_LATITUDE_CUTOFF: 0.02,
   RING_LATITUDE_FADE: 0.05,

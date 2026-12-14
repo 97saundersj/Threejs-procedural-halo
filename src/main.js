@@ -520,6 +520,8 @@ class ProceduralTerrain_Demo extends game.Game {
 
 function _Main() {
   _APP = new ProceduralTerrain_Demo();
+  // Debug handle for browser tooling / orbit checks.
+  window.__demo = _APP;
 }
 
 _Main();
